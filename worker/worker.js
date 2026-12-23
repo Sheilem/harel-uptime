@@ -5,10 +5,12 @@
  * - still down -> reminder every 3 hours, back up -> a silent message with the downtime
  * - state lives in the ERP (app_settings.uptime_state), so the ERP watches this watcher too
  * - every 15 minutes it also runs the ERP alerts engine (/api/cron/alerts), and at 09:00 Israel time the morning digest
+ * - LeadAlerts.ring(): a new lead on harelbuild.co.il runs the website part of the alerts engine at once (23.12.2026)
  * Secrets: TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID TELEGRAM_TOPIC_ID SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY (SUPABASE_ANON_KEY = old fallback)
  *          TARGETS GROUPS CRON_SECRET ERP_URL
  */
 import { connect } from 'cloudflare:sockets';
+import { WorkerEntrypoint } from 'cloudflare:workers';
 
 const FAILS_BEFORE_ALERT = 2;
 const REMIND_EVERY_MIN = 180;
@@ -131,6 +133,17 @@ function israelClock(ts) {
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ts));
   const get = t => Number(parts.find(p => p.type === t)?.value);
   return { hour: get('hour'), minute: get('minute') };
+}
+
+/**
+ * The public site calls this through a service binding (LEAD_ALERTS), so it has no address on the internet and the site does not
+ * hold CRON_SECRET. It takes no data: the ERP reads the lead from its own table. The 15 minute run stays as the fallback.
+ */
+export class LeadAlerts extends WorkerEntrypoint {
+  async ring() {
+    const res = await fetch(`${this.env.ERP_URL}/api/cron/alerts?modules=website`, { headers: { Authorization: `Bearer ${this.env.CRON_SECRET}` }, signal: AbortSignal.timeout(25000) });
+    return res.status;
+  }
 }
 
 export default {
